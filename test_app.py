@@ -4,9 +4,11 @@ import time
 import threading
 import sys
 import os
+from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import server
+import data_fetcher
 
 # Start server on test port 8097
 server.PORT = 8097
@@ -131,8 +133,37 @@ try:
     assert rel_stock.get('currency') == 'INR', "Reliance currency should be INR"
     assert len(rel_news) > 0, "Reliance should have news items"
 
+    # 14. LIVE REFRESH API & CACHE-CONTROL HEADERS CHECK
+    req_status = urllib.request.Request(f'{base}/api/status')
+    with urllib.request.urlopen(req_status) as resp_status:
+        cc_header = resp_status.headers.get('Cache-Control', '')
+        print(f"TEST 14 - Cache-Control & Refresh API:")
+        print(f"          Cache-Control Header: {cc_header}")
+        assert 'no-cache' in cc_header, "API responses must include Cache-Control: no-cache"
+
+    req_refresh_post = urllib.request.Request(f'{base}/api/refresh', data=b'', method='POST')
+    with urllib.request.urlopen(req_refresh_post) as resp_post:
+        res_post = json.loads(resp_post.read())
+        print(f"          POST /api/refresh: status={res_post.get('status')}, message={res_post.get('message')}")
+        assert res_post.get('status') in ['started', 'already_running']
+
+    req_refresh_get = urllib.request.Request(f'{base}/api/refresh')
+    with urllib.request.urlopen(req_refresh_get) as resp_get:
+        res_get = json.loads(resp_get.read())
+        print(f"          GET /api/refresh: status={res_get.get('status')}, is_refreshing={res_get.get('is_refreshing')}")
+        assert res_get.get('status') in ['started', 'already_running']
+
+    # 15. DYNAMIC DATE & STALE CACHE DETECTION
+    now_dt = data_fetcher.get_current_date()
+    today_str = now_dt.strftime('%Y-%m-%d')
+    print(f"TEST 15 - Dynamic Current Date & Stale Detection:")
+    print(f"          Server Dynamic Date: {today_str} (Matches real datetime: {today_str == datetime.now().strftime('%Y-%m-%d')})")
+    assert today_str == datetime.now().strftime('%Y-%m-%d'), "Date engine must use dynamic real-time current date"
+    print(f"          Daily Scheduler Thread Active: {server.SCHEDULER_STARTED}")
+    assert server.SCHEDULER_STARTED, "Daily scheduler thread must be started"
+
     print("=" * 64)
-    print("ALL 13 MULTI-MARKET, 16 INDIAN INDICES & NEWS TESTS PASSED 100%!")
+    print("ALL 15 MULTI-MARKET, REFRESH ENGINE & INTELLIGENCE TESTS PASSED 100%!")
     print("=" * 64)
 
 finally:

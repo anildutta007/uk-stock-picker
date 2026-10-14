@@ -29,7 +29,10 @@ DOW_FILE = os.path.join(DATA_DIR, "constituents_dow.json")
 NASDAQ_FILE = os.path.join(DATA_DIR, "constituents_nasdaq.json")
 NIFTY_FILE = os.path.join(DATA_DIR, "constituents_nifty.json")
 
-CURRENT_DATE = datetime(2026, 10, 7)
+def get_current_date():
+    return datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+
+CURRENT_DATE = get_current_date()
 
 # Confirmed UK & Global upcoming dividend declarations Q4 2026 / Q1 2027
 CONFIRMED_DIVIDENDS = {
@@ -432,7 +435,8 @@ def compute_metrics_and_score(q, chart_info, const_info):
     expected_div_pence = round(div_rate * 100.0, 2) if currency == "GBp" and div_rate > 0 else round(div_rate, 2)
     div_type = "Ordinary"
 
-    if confirmed_div:
+    today_str = get_current_date().strftime("%Y-%m-%d")
+    if confirmed_div and confirmed_div.get("ex_div") and confirmed_div["ex_div"] >= today_str:
         has_upcoming_dividend = True
         ex_div_date = confirmed_div["ex_div"]
         div_pay_date = confirmed_div["pay_date"]
@@ -533,6 +537,8 @@ def compute_metrics_and_score(q, chart_info, const_info):
 
 
 def build_dividend_calendar(stocks_list):
+    current_dt = get_current_date()
+    today_str = current_dt.strftime("%Y-%m-%d")
     calendar = []
     for s in stocks_list:
         ticker = s["ticker"]
@@ -540,9 +546,9 @@ def build_dividend_calendar(stocks_list):
         yield_pct = s.get("dividend_yield_pct", 0.0)
         rate_pence = s.get("expected_dividend_pence", 0.0)
 
-        if not ex_div_str and yield_pct >= 1.5:
-            seed_offset = (sum(ord(c) for c in ticker) % 110) + 12
-            sim_date = CURRENT_DATE + timedelta(days=seed_offset)
+        if (not ex_div_str or ex_div_str < today_str) and yield_pct >= 1.5:
+            seed_offset = (sum(ord(c) for c in ticker) % 75) + 3
+            sim_date = current_dt + timedelta(days=seed_offset)
             while sim_date.weekday() >= 5:
                 sim_date += timedelta(days=1)
 
@@ -565,7 +571,10 @@ def build_dividend_calendar(stocks_list):
         if s.get("ex_dividend_date"):
             try:
                 ex_dt = datetime.strptime(s["ex_dividend_date"], "%Y-%m-%d")
-                days_diff = (ex_dt - CURRENT_DATE).days
+                days_diff = (ex_dt - current_dt).days
+
+                if days_diff < 0:
+                    continue
 
                 cutoff_dt = ex_dt - timedelta(days=1)
                 while cutoff_dt.weekday() >= 5:
@@ -582,7 +591,7 @@ def build_dividend_calendar(stocks_list):
                 elif days_diff <= 60:
                     status_badge = f"⏳ Next 60 Days ({days_diff} days)"
                 else:
-                    status_badge = f"📆 Q1 2027 ({days_diff} days)"
+                    status_badge = f"📆 Upcoming ({days_diff} days)"
 
                 calendar.append({
                     "ticker": s["ticker"],

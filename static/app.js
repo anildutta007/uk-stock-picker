@@ -429,7 +429,7 @@ function resetFilters() {
 // ================= API FETCHING =================
 async function fetchMarketSummary() {
   try {
-    const res = await fetch(`/api/market-summary?market=${state.market}`);
+    const res = await fetch(`/api/market-summary?market=${state.market}&_t=${Date.now()}`);
     if (!res.ok) return;
     const data = await res.json();
 
@@ -508,7 +508,8 @@ async function loadStocksData() {
       max_loss_pct: state.maxLossPct,
       volume_metric: state.volumeMetric,
       trending_filter: state.trendingFilter || 'top20',
-      limit: limitVal
+      limit: limitVal,
+      _t: Date.now()
     });
 
     const res = await fetch(`/api/stocks?${params.toString()}`);
@@ -544,7 +545,8 @@ async function loadDividendCalendar() {
       market: state.market,
       timeframe: state.divTimeframe,
       search: state.search,
-      min_yield: minYield
+      min_yield: minYield,
+      _t: Date.now()
     });
 
     const res = await fetch(`/api/dividends?${params.toString()}`);
@@ -989,7 +991,7 @@ function setModalSection(section) {
 
 async function openStockModal(ticker) {
   try {
-    const res = await fetch(`/api/stock/${ticker}`);
+    const res = await fetch(`/api/stock/${ticker}?_t=${Date.now()}`);
     if (!res.ok) return;
     const data = await res.json();
     const s = data.stock;
@@ -1420,26 +1422,30 @@ async function refreshData() {
 
   if (btn) btn.disabled = true;
   if (wrapper) wrapper.classList.add('animate-spin');
-  if (btnText) btnText.textContent = 'Updating...';
+  if (directIcon) directIcon.classList.add('animate-spin');
+  if (btnText) btnText.textContent = 'Refreshing...';
 
   try {
-    // 1. Trigger background live data refresh
+    // 1. Trigger background live data refresh with cache-busting
     try {
-      await fetch('/api/refresh', { method: 'POST' });
+      await fetch(`/api/refresh?_t=${Date.now()}`, { method: 'POST' });
     } catch (postErr) {
       console.warn("Refresh POST failed (likely offline/serverless), continuing with live data reload:", postErr);
     }
 
     // 2. Allow server thread a moment to initialize
-    await new Promise(r => setTimeout(r, 1200));
+    await new Promise(r => setTimeout(r, 1000));
 
-    // 3. Poll /api/status up to 4 times (max ~3.5s) to wait for refresh completion
-    for (let i = 0; i < 4; i++) {
+    // 3. Poll /api/status up to 25 times (~20s max) to wait for refresh completion
+    for (let i = 0; i < 25; i++) {
       try {
-        const sRes = await fetch('/api/status');
+        const sRes = await fetch(`/api/status?_t=${Date.now()}`);
         if (sRes.ok) {
           const sData = await sRes.json();
           if (!sData.is_refreshing) break;
+          if (btnText) {
+            btnText.textContent = i > 4 ? 'Fetching quotes...' : 'Refreshing...';
+          }
         }
       } catch (_) {}
       await new Promise(r => setTimeout(r, 800));
@@ -1448,6 +1454,9 @@ async function refreshData() {
     // 4. Reload market summary and current view data
     await fetchMarketSummary();
     await loadData();
+
+    if (btnText) btnText.textContent = 'Updated!';
+    await new Promise(r => setTimeout(r, 900));
   } catch (err) {
     console.error("Error refreshing data:", err);
   } finally {
@@ -1529,7 +1538,7 @@ function formatDatePretty(iso) {
 
 async function loadIndiaIndices() {
   try {
-    const res = await fetch('/api/india/indices');
+    const res = await fetch(`/api/india/indices?_t=${Date.now()}`);
     if (!res.ok) throw new Error("Failed to load India indices");
     const data = await res.json();
 
@@ -1854,7 +1863,8 @@ async function loadIndiaStocks() {
       max_loss_pct: state.indiaMaxLossPct,
       volume_metric: 'volume',
       trending_filter: 'top20',
-      limit: indiaLimit
+      limit: indiaLimit,
+      _t: Date.now()
     });
 
     const res = await fetch(`/api/india/stocks?${params.toString()}`);

@@ -45,6 +45,33 @@ DIVIDENDS_FILE = os.path.join(DATA_DIR, "dividends_calendar.json")
 CACHE_DATA = {"stocks": [], "updated_at": None, "count": 0}
 DIVIDEND_DATA = {"calendar": [], "updated_at": None, "count": 0}
 IS_REFRESHING = False
+REFRESH_LOCK = threading.Lock()
+SCHEDULER_STARTED = False
+
+
+def is_cache_stale():
+    """
+    Checks if cache is missing, empty, from a previous calendar day,
+    or older than 20 hours.
+    """
+    stocks = CACHE_DATA.get("stocks")
+    if not stocks:
+        return True
+    updated_at_str = CACHE_DATA.get("updated_at")
+    if not updated_at_str:
+        return True
+    try:
+        updated_dt = datetime.fromisoformat(updated_at_str)
+        now = datetime.now()
+        # If cache is from a previous calendar day
+        if updated_dt.date() < now.date():
+            return True
+        # If cache is older than 20 hours
+        if (now - updated_dt).total_seconds() > 20 * 3600:
+            return True
+    except Exception:
+        return True
+    return False
 
 
 def load_memory_cache():
@@ -63,7 +90,7 @@ def load_memory_cache():
         except Exception as e:
             print(f"[WARN] Failed to load dividends cache: {e}")
 
-    # If cache is empty, refresh now
+    # If cache is completely empty, refresh synchronously so server has data immediately
     if not CACHE_DATA.get("stocks"):
         print("[INFO] No cached stock data found. Generating baseline cache...")
         stocks, calendar = data_fetcher.refresh_market_data()
@@ -73,13 +100,21 @@ def load_memory_cache():
         if os.path.exists(DIVIDENDS_FILE):
             with open(DIVIDENDS_FILE, "r", encoding="utf-8") as f:
                 DIVIDEND_DATA = json.load(f)
+    elif is_cache_stale():
+        print("[INFO] Existing cache is from a previous calendar day or stale. Triggering automatic background refresh...")
+        background_refresh()
+
+    start_daily_scheduler()
 
 
 def background_refresh():
     global IS_REFRESHING
-    if IS_REFRESHING:
-        return
-    IS_REFRESHING = True
+    with REFRESH_LOCK:
+        if IS_REFRESHING:
+            print("[INFO] Market refresh requested but refresh is already in progress.")
+            return False
+        IS_REFRESHING = True
+
     def _run():
         global IS_REFRESHING, CACHE_DATA, DIVIDEND_DATA
         try:
@@ -97,13 +132,37 @@ def background_refresh():
                     "count": len(calendar),
                     "calendar": calendar
                 }
-            print("[INFO] Background market refresh finished successfully.")
+            print(f"[INFO] Background market refresh finished successfully at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}.")
         except Exception as e:
             print(f"[ERROR] Background refresh error: {e}")
         finally:
-            IS_REFRESHING = False
-    t = threading.Thread(target=_run, daemon=True)
+            with REFRESH_LOCK:
+                IS_REFRESHING = False
+
+    t = threading.Thread(target=_run, daemon=True, name="BackgroundMarketRefresh")
     t.start()
+    return True
+
+
+def daily_scheduler_loop():
+    print("[INFO] Daily market refresh scheduler loop active. Checking every 5 minutes...")
+    while True:
+        try:
+            time.sleep(300)  # Check every 5 minutes
+            if is_cache_stale():
+                print("[INFO] Daily scheduler detected date change or stale cache. Triggering auto refresh...")
+                background_refresh()
+        except Exception as e:
+            print(f"[WARN] Daily scheduler loop error: {e}")
+            time.sleep(60)
+
+
+def start_daily_scheduler():
+    global SCHEDULER_STARTED
+    if not SCHEDULER_STARTED:
+        SCHEDULER_STARTED = True
+        t = threading.Thread(target=daily_scheduler_loop, daemon=True, name="DailyRefreshScheduler")
+        t.start()
 
 
 # ================= DATA EXTRACTION LOGIC (CORE HANDLERS) =================
@@ -591,47 +650,79 @@ def app(environ, start_response):
         start_response("200 OK", cors_headers)
         return [b""]
 
-    if method == "POST" and path == "/api/refresh":
-        background_refresh()
-        body = json.dumps({"status": "started", "message": "Live market data refresh initiated."}).encode("utf-8")
-        headers = [("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(body)))] + cors_headers
+    if (method == "POST" or method == "GET") and path == "/api/refresh":
+        started = background_refresh()
+        body = json.dumps({
+            "status": "started" if started else "already_running",
+            "message": "Live market data refresh initiated." if started else "A market refresh is already in progress.",
+            "is_refreshing": True
+        }).encode("utf-8")
+        headers = [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-cache, no-store, must-revalidate")
+        ] + cors_headers
         start_response("200 OK", headers)
         return [body]
 
     if path == "/api/status":
         body = json.dumps(get_status_payload(), ensure_ascii=False).encode("utf-8")
-        headers = [("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(body)))] + cors_headers
+        headers = [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-cache, no-store, must-revalidate")
+        ] + cors_headers
         start_response("200 OK", headers)
         return [body]
 
     if path == "/api/market-summary":
         body = json.dumps(get_market_summary_payload(query), ensure_ascii=False).encode("utf-8")
-        headers = [("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(body)))] + cors_headers
+        headers = [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-cache, no-store, must-revalidate")
+        ] + cors_headers
         start_response("200 OK", headers)
         return [body]
 
     if path == "/api/stocks":
         body = json.dumps(get_stocks_payload(query), ensure_ascii=False).encode("utf-8")
-        headers = [("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(body)))] + cors_headers
+        headers = [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-cache, no-store, must-revalidate")
+        ] + cors_headers
         start_response("200 OK", headers)
         return [body]
 
     if path == "/api/dividends":
         body = json.dumps(get_dividends_payload(query), ensure_ascii=False).encode("utf-8")
-        headers = [("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(body)))] + cors_headers
+        headers = [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-cache, no-store, must-revalidate")
+        ] + cors_headers
         start_response("200 OK", headers)
         return [body]
 
     if path == "/api/india/indices":
         body = json.dumps(get_india_indices_payload(), ensure_ascii=False).encode("utf-8")
-        headers = [("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(body)))] + cors_headers
+        headers = [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-cache, no-store, must-revalidate")
+        ] + cors_headers
         start_response("200 OK", headers)
         return [body]
 
     if path == "/api/india/stocks":
         query["market"] = ["india"]
         body = json.dumps(get_stocks_payload(query), ensure_ascii=False).encode("utf-8")
-        headers = [("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(body)))] + cors_headers
+        headers = [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-cache, no-store, must-revalidate")
+        ] + cors_headers
         start_response("200 OK", headers)
         return [body]
 
@@ -642,7 +733,11 @@ def app(environ, start_response):
             start_response("404 Not Found", [("Content-Type", "text/plain")])
             return [b"Stock not found"]
         body = json.dumps(stock_data, ensure_ascii=False).encode("utf-8")
-        headers = [("Content-Type", "application/json; charset=utf-8"), ("Content-Length", str(len(body)))] + cors_headers
+        headers = [
+            ("Content-Type", "application/json; charset=utf-8"),
+            ("Content-Length", str(len(body))),
+            ("Cache-Control", "no-cache, no-store, must-revalidate")
+        ] + cors_headers
         start_response("200 OK", headers)
         return [body]
 
@@ -683,13 +778,12 @@ class StockPickerRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/refresh":
-            background_refresh()
-            self.send_response(200)
-            self.send_cors_headers()
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            resp = json.dumps({"status": "started", "message": "Live market data refresh initiated."})
-            self.wfile.write(resp.encode("utf-8"))
+            started = background_refresh()
+            self.send_json_response({
+                "status": "started" if started else "already_running",
+                "message": "Live market data refresh initiated." if started else "A market refresh is already in progress.",
+                "is_refreshing": True
+            })
             return
         self.send_error(404, "Not Found")
 
@@ -698,6 +792,14 @@ class StockPickerRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
 
+        if path == "/api/refresh":
+            started = background_refresh()
+            self.send_json_response({
+                "status": "started" if started else "already_running",
+                "message": "Live market data refresh initiated." if started else "A market refresh is already in progress.",
+                "is_refreshing": True
+            })
+            return
         if path == "/api/status":
             self.send_json_response(get_status_payload())
             return
@@ -754,6 +856,9 @@ class StockPickerRequestHandler(BaseHTTPRequestHandler):
         self.send_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
         self.end_headers()
         self.wfile.write(body)
 
