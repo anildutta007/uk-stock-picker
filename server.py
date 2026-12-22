@@ -76,14 +76,14 @@ def is_cache_stale():
 
 def load_memory_cache():
     global CACHE_DATA, DIVIDEND_DATA
-    if os.path.exists(CACHE_FILE):
+    if not CACHE_DATA.get("stocks") and os.path.exists(CACHE_FILE):
         try:
             with open(CACHE_FILE, "r", encoding="utf-8") as f:
                 CACHE_DATA = json.load(f)
         except Exception as e:
             print(f"[WARN] Failed to load stocks cache: {e}")
 
-    if os.path.exists(DIVIDENDS_FILE):
+    if not DIVIDEND_DATA.get("calendar") and os.path.exists(DIVIDENDS_FILE):
         try:
             with open(DIVIDENDS_FILE, "r", encoding="utf-8") as f:
                 DIVIDEND_DATA = json.load(f)
@@ -241,6 +241,8 @@ def get_market_summary_payload(query):
     return {
         "market": market_filter,
         "count": len(filtered),
+        "last_updated": CACHE_DATA.get("updated_at"),
+        "is_refreshing": IS_REFRESHING,
         "advancers": advancers,
         "decliners": decliners,
         "unchanged": unchanged,
@@ -405,6 +407,8 @@ def get_stocks_payload(query):
         "tab": tab,
         "period": period,
         "index": index_filter,
+        "last_updated": CACHE_DATA.get("updated_at"),
+        "is_refreshing": IS_REFRESHING,
         "total_market_count": total_market_count,
         "count": len(stocks),
         "stocks": stocks[:limit]

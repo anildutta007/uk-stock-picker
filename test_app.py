@@ -162,8 +162,17 @@ try:
     print(f"          Daily Scheduler Thread Active: {server.SCHEDULER_STARTED}")
     assert server.SCHEDULER_STARTED, "Daily scheduler thread must be started"
 
+    # 16. TOP-RIGHT REFRESH DATE & TIME DISPLAY CHECK
+    res_summary = json.loads(urllib.request.urlopen(f'{base}/api/market-summary?market=ftse100').read())
+    assert 'last_updated' in res_summary and res_summary['last_updated'], "Market summary must return last_updated timestamp"
+    assert 'last_updated' in res_f350 and res_f350['last_updated'], "Stocks endpoint must return last_updated timestamp"
+    assert 'headerRefreshStamp' in html and 'lastRefreshedText' in html and 'serverTimeBadge' in html, "Top-right last refreshed UI elements must be present in index.html"
+    print(f"TEST 16 - Top-Right Last Refreshed Timestamp Display:")
+    print(f"          API last_updated: {res_summary['last_updated']}")
+    print(f"          UI Elements Present: headerRefreshStamp=True, lastRefreshedText=True, serverTimeBadge=True")
+
     print("=" * 64)
-    print("ALL 15 MULTI-MARKET, REFRESH ENGINE & INTELLIGENCE TESTS PASSED 100%!")
+    print("ALL 16 MULTI-MARKET, REFRESH ENGINE & TIMESTAMP TESTS PASSED 100%!")
     print("=" * 64)
 
 finally:

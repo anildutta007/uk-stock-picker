@@ -64,13 +64,17 @@
           <strong>Educational & Research Simulator:</strong> Real-time feeds across London Stock Exchange (LSE), US Wall Street (NASDAQ/NYSE), and India (NSE). Not financial advice.
         </span>
       </div>
-      <div class="flex items-center space-x-4 text-[11px]">
+      <div class="flex items-center space-x-3 text-[11px]">
         <span class="flex items-center space-x-1 text-slate-500 dark:text-slate-400">
           <span class="w-2 h-2 rounded-full bg-emerald-500 live-indicator inline-block"></span>
           <span id="marketStatusText">Multi-Exchange Feed Active</span>
         </span>
         <span class="text-slate-400">|</span>
-        <span class="text-slate-500 dark:text-slate-400 font-mono" id="serverTimeBadge">Oct 2026</span>
+        <span class="inline-flex items-center space-x-1 text-slate-700 dark:text-slate-200 font-mono font-semibold" title="Date and time when market data was last refreshed">
+          <i data-lucide="clock" class="w-3 h-3 text-brand-600 dark:text-brand-400"></i>
+          <span>Refreshed:</span>
+          <span id="serverTimeBadge">Loading...</span>
+        </span>
       </div>
     </div>
   </aside>
@@ -137,8 +141,17 @@
           </div>
         </div>
 
-        <!-- Actions: Theme, Refresh, Export -->
+        <!-- Actions: Last Refreshed Timestamp, Refresh, Export, Theme -->
         <div class="flex items-center space-x-1.5 flex-shrink-0">
+          <div id="headerRefreshStamp" title="Date and time when market data was last refreshed" class="hidden lg:flex flex-col items-end justify-center px-2.5 py-1 rounded-xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 leading-tight mr-0.5">
+            <span class="text-[9px] uppercase tracking-wider font-bold text-slate-400 dark:text-slate-500 flex items-center gap-1">
+              <span id="refreshStatusDot" class="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>
+              <span>Last Refreshed</span>
+            </span>
+            <span id="lastRefreshedText" class="text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+              Loading...
+            </span>
+          </div>
           <button onclick="refreshData()" id="refreshBtn" title="Refresh Live Market Data" class="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition flex items-center space-x-1.5 text-xs font-semibold disabled:opacity-60 disabled:cursor-not-allowed">
             <span id="refreshIconWrapper" class="inline-flex items-center justify-center">
               <i data-lucide="refresh-cw" id="refreshIcon" class="w-4 h-4"></i>

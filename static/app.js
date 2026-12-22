@@ -36,18 +36,111 @@ const state = {
   watchlist: new Set(JSON.parse(localStorage.getItem('uk_stock_watchlist') || '["SHEL", "AZN", "AAPL", "NVDA", "RELIANCE"]')),
   activeStock: null,
   chartInstance: null,
-  debounceTimer: null
+  debounceTimer: null,
+  lastUpdated: null,
+  watchingAutoRefresh: false
 };
 
 // ================= INITIALIZATION =================
 document.addEventListener('DOMContentLoaded', () => {
   initTheme();
   updateWatchlistBadge();
+  fetchRefreshStatus();
   fetchMarketSummary();
   loadData();
 
   setInterval(fetchMarketSummary, 30000);
 });
+
+// ================= LAST REFRESHED TIMESTAMP DISPLAY =================
+function formatRefreshDateTime(isoString) {
+  if (!isoString) return 'Pending...';
+  try {
+    const dt = new Date(isoString);
+    if (isNaN(dt.getTime())) return isoString;
+    const datePart = dt.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+    const timePart = dt.toLocaleTimeString('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    });
+    return `${datePart}, ${timePart}`;
+  } catch (e) {
+    return isoString;
+  }
+}
+
+function updateRefreshTimestampUI(isoString, isRefreshing = false) {
+  if (isoString) {
+    state.lastUpdated = isoString;
+  }
+  const formatted = state.lastUpdated ? formatRefreshDateTime(state.lastUpdated) : 'Loading...';
+
+  const headerText = document.getElementById('lastRefreshedText');
+  const topNoticeBadge = document.getElementById('serverTimeBadge');
+  const dot = document.getElementById('refreshStatusDot');
+  const refreshBtn = document.getElementById('refreshBtn');
+  const headerStamp = document.getElementById('headerRefreshStamp');
+
+  if (isRefreshing) {
+    if (headerText) headerText.textContent = 'Refreshing...';
+    if (topNoticeBadge) topNoticeBadge.textContent = 'Refreshing live data...';
+    if (dot) {
+      dot.className = 'w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping inline-block';
+    }
+  } else {
+    if (headerText) headerText.textContent = formatted;
+    if (topNoticeBadge) topNoticeBadge.textContent = formatted;
+    if (dot) {
+      dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block';
+    }
+    const tooltip = `Live market data last refreshed: ${formatted}`;
+    if (refreshBtn) refreshBtn.title = `Refresh Live Market Data (${tooltip})`;
+    if (headerStamp) headerStamp.title = tooltip;
+  }
+}
+
+async function fetchRefreshStatus() {
+  try {
+    const res = await fetch(`/api/status?_t=${Date.now()}`);
+    if (!res.ok) return;
+    const sData = await res.json();
+    updateRefreshTimestampUI(sData.last_updated, sData.is_refreshing);
+    if (sData.is_refreshing && !state.watchingAutoRefresh) {
+      watchServerAutoRefresh();
+    }
+  } catch (e) {
+    console.warn('Status check failed:', e);
+  }
+}
+
+async function watchServerAutoRefresh() {
+  if (state.watchingAutoRefresh) return;
+  state.watchingAutoRefresh = true;
+  try {
+    for (let i = 0; i < 25; i++) {
+      await new Promise(r => setTimeout(r, 1000));
+      const sRes = await fetch(`/api/status?_t=${Date.now()}`);
+      if (sRes.ok) {
+        const sData = await sRes.json();
+        if (!sData.is_refreshing) {
+          updateRefreshTimestampUI(sData.last_updated, false);
+          await fetchMarketSummary();
+          await loadData();
+          break;
+        }
+      }
+    }
+  } catch (_) {
+  } finally {
+    state.watchingAutoRefresh = false;
+  }
+}
 
 // ================= THEME HANDLING =================
 function initTheme() {
@@ -433,6 +526,13 @@ async function fetchMarketSummary() {
     if (!res.ok) return;
     const data = await res.json();
 
+    if (data.last_updated || data.is_refreshing !== undefined) {
+      updateRefreshTimestampUI(data.last_updated, Boolean(data.is_refreshing));
+      if (data.is_refreshing && !state.watchingAutoRefresh) {
+        watchServerAutoRefresh();
+      }
+    }
+
     const marketNames = {
       ftse100: 'FTSE 100 Overview:',
       ftse250: 'FTSE 250 Overview:',
@@ -515,6 +615,10 @@ async function loadStocksData() {
     const res = await fetch(`/api/stocks?${params.toString()}`);
     if (!res.ok) throw new Error("Failed to fetch stock list");
     const json = await res.json();
+
+    if (json.last_updated) {
+      updateRefreshTimestampUI(json.last_updated, Boolean(json.is_refreshing));
+    }
 
     let items = json.stocks || [];
     if (state.tab === 'watchlist') {
@@ -1424,6 +1528,7 @@ async function refreshData() {
   if (wrapper) wrapper.classList.add('animate-spin');
   if (directIcon) directIcon.classList.add('animate-spin');
   if (btnText) btnText.textContent = 'Refreshing...';
+  updateRefreshTimestampUI(state.lastUpdated, true);
 
   try {
     // 1. Trigger background live data refresh with cache-busting
@@ -1437,11 +1542,13 @@ async function refreshData() {
     await new Promise(r => setTimeout(r, 1000));
 
     // 3. Poll /api/status up to 25 times (~20s max) to wait for refresh completion
+    let refreshedStamp = null;
     for (let i = 0; i < 25; i++) {
       try {
         const sRes = await fetch(`/api/status?_t=${Date.now()}`);
         if (sRes.ok) {
           const sData = await sRes.json();
+          if (sData.last_updated) refreshedStamp = sData.last_updated;
           if (!sData.is_refreshing) break;
           if (btnText) {
             btnText.textContent = i > 4 ? 'Fetching quotes...' : 'Refreshing...';
@@ -1451,9 +1558,14 @@ async function refreshData() {
       await new Promise(r => setTimeout(r, 800));
     }
 
+    if (refreshedStamp) {
+      updateRefreshTimestampUI(refreshedStamp, false);
+    }
+
     // 4. Reload market summary and current view data
     await fetchMarketSummary();
     await loadData();
+    await fetchRefreshStatus();
 
     if (btnText) btnText.textContent = 'Updated!';
     await new Promise(r => setTimeout(r, 900));
@@ -1461,6 +1573,7 @@ async function refreshData() {
     console.error("Error refreshing data:", err);
   } finally {
     // 5. GUARANTEED STOP: Always remove animation and re-enable button
+    updateRefreshTimestampUI(state.lastUpdated, false);
     if (wrapper) wrapper.classList.remove('animate-spin');
     if (directIcon) directIcon.classList.remove('animate-spin');
     document.querySelectorAll('#refreshBtn .animate-spin').forEach(el => el.classList.remove('animate-spin'));
